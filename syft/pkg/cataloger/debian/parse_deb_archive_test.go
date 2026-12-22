@@ -12,7 +12,6 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/blakesmith/ar"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/anchore/syft/internal/testutils"
 	"github.com/anchore/syft/internal/unknown"
 	"github.com/anchore/syft/syft/file"
+	"github.com/anchore/syft/syft/pkg/cataloger/debian/internal/ar"
 	"github.com/anchore/syft/syft/pkg/cataloger/generic"
 )
 
@@ -213,24 +213,11 @@ func buildDeb(t *testing.T, controlTar, dataTar []byte) []byte {
 		return out.Bytes()
 	}
 
-	var buf bytes.Buffer
-	aw := ar.NewWriter(&buf)
-	require.NoError(t, aw.WriteGlobalHeader())
-
-	for _, m := range []struct {
-		name string
-		body []byte
-	}{
+	return buildDebWithMembers(t, []arMember{
 		{"debian-binary", []byte("2.0\n")},
 		{"control.tar.gz", gzipped(controlTar)},
 		{"data.tar.gz", gzipped(dataTar)},
-	} {
-		require.NoError(t, aw.WriteHeader(&ar.Header{Name: m.name, Size: int64(len(m.body))}))
-		_, err := aw.Write(m.body)
-		require.NoError(t, err)
-	}
-
-	return buf.Bytes()
+	})
 }
 
 func Test_parseDebArchive_surfacesPartialParseAsUnknown(t *testing.T) {
@@ -310,16 +297,31 @@ func buildDebWithMembers(t *testing.T, members []arMember) []byte {
 	t.Helper()
 
 	var buf bytes.Buffer
-	aw := ar.NewWriter(&buf)
-	require.NoError(t, aw.WriteGlobalHeader())
-
+	buf.WriteString(ar.GlobalHeader)
 	for _, m := range members {
-		require.NoError(t, aw.WriteHeader(&ar.Header{Name: m.name, Size: int64(len(m.body))}))
-		_, err := aw.Write(m.body)
+		_, err := fmt.Fprintf(&buf, "%-16s%-12d%-6d%-6d%-8s%-10d`\n", m.name, 0, 0, 0, "100644", len(m.body))
 		require.NoError(t, err)
+		buf.Write(m.body)
+		if len(m.body)%2 == 1 {
+			buf.WriteByte('\n')
+		}
 	}
 
 	return buf.Bytes()
+}
+
+func Test_parseDebArchive_negativeMemberSize(t *testing.T) {
+	archive := buildDebWithMembers(t, []arMember{{"control.tar.gz", []byte("content!")}})
+	sizeField := archive[len(ar.GlobalHeader)+48:]
+	copy(sizeField, "-8        ")
+
+	pkgs, _, err := parseDebArchive(context.Background(), nil, nil, file.LocationReadCloser{
+		Location:   file.NewLocation("negative.deb"),
+		ReadCloser: io.NopCloser(bytes.NewReader(archive)),
+	})
+
+	require.ErrorContains(t, err, "invalid ar member size")
+	assert.Empty(t, pkgs)
 }
 
 func Test_parseDebArchive_ignoresDuplicateArMembers(t *testing.T) {

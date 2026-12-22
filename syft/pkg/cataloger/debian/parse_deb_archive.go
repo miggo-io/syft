@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/blakesmith/ar"
 	"github.com/mholt/archives"
 
 	"github.com/anchore/syft/internal"
@@ -21,6 +20,7 @@ import (
 	"github.com/anchore/syft/syft/artifact"
 	"github.com/anchore/syft/syft/file"
 	"github.com/anchore/syft/syft/pkg"
+	"github.com/anchore/syft/syft/pkg/cataloger/debian/internal/ar"
 	"github.com/anchore/syft/syft/pkg/cataloger/generic"
 )
 
@@ -217,13 +217,13 @@ func processControlTar(dcReader io.ReadCloser) (*pkg.DpkgArchiveEntry, []string,
 // newValidatedArReader checks for the ar global header before handing the stream to the ar reader, which
 // otherwise skips those bytes unchecked and reads garbage headers from non-ar input.
 func newValidatedArReader(reader io.ReadCloser) (io.ReadCloser, error) {
-	prefix := make([]byte, len(ar.GLOBAL_HEADER))
+	prefix := make([]byte, len(ar.GlobalHeader))
 	if _, err := io.ReadFull(reader, prefix); err != nil {
 		return nil, fmt.Errorf("failed to read ar header: %w", err)
 	}
 
-	if !bytes.Equal(prefix, []byte(ar.GLOBAL_HEADER)) {
-		return nil, fmt.Errorf("expected ar header %q, got %q", string(ar.GLOBAL_HEADER), string(prefix))
+	if !bytes.Equal(prefix, []byte(ar.GlobalHeader)) {
+		return nil, fmt.Errorf("expected ar header %q, got %q", string(ar.GlobalHeader), string(prefix))
 	}
 
 	return io.NopCloser(io.MultiReader(bytes.NewReader(prefix), reader)), nil
